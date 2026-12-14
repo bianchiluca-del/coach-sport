@@ -19,7 +19,7 @@ export async function notifyCoach(program, accessToken, { endpoint, storage = gl
   const res = await fetchImpl(notifyEndpoint(endpoint), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    body: '{}',
+    body: JSON.stringify({ taskType: 'sport_notify' }), // refusé d'office par un ancien Worker
   });
   if (!res.ok) return { sent: false, reason: `http_${res.status}` };
   try { storage?.setItem(sentKey(program), '1'); } catch { /* rien */ }
