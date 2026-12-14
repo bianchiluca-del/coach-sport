@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { waitingCount } from '../lib/notify.js';
 import { Play, Sparkles, ShieldAlert, AlertTriangle, RefreshCw, Users, ChevronRight, Check } from 'lucide-react';
 import { e1rm, fmtKg, progressSeries, generateProgram, estimateMinutes } from '../lib/engine.js';
 import { weekPlan, nextSession, programWeek, formatDateFr, sessionForDate, trainingDays, WEEKDAYS_LONG } from '../lib/schedule.js';
@@ -413,7 +414,12 @@ export function CoachTab({ bank, byId, session }) {
       {clients?.length === 0 && (
         <p className="text-[14px] text-mute leading-relaxed">Aucun client pour l’instant. Invite un ami ou un prospect ci-dessus : dès qu’il a fait son bilan, il apparaît ici avec son prénom et son courriel.</p>
       )}
-      {(clients || []).map((c) => {
+      {waitingCount(clients) > 0 && (
+        <div className="rounded-2xl bg-warnbg text-warn p-3.5 text-[14px] font-semibold">
+          {waitingCount(clients)} programme{waitingCount(clients) > 1 ? 's' : ''} attend{waitingCount(clients) > 1 ? 'ent' : ''} ta validation (en haut de la liste).
+        </div>
+      )}
+      {[...(clients || [])].sort((a, b) => Number(waitingCount([b])) - Number(waitingCount([a]))).map((c) => {
         const [label, tone] = STATUS[c.status] || ['Bilan en cours', 'mute'];
         return (
           <button key={c.client_id} type="button" onClick={async () => {
