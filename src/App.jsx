@@ -11,6 +11,8 @@ import { Ready, Today, ProgramTab, Progress, BankTab, CoachTab } from './compone
 import { Screen, Primary } from './components/ui.jsx';
 import { checkSportInvite, rememberPendingInvite, forgetPendingInvite, pendingInvite, redeemSportInvite } from './lib/access.js';
 import { passwordValidationMessage } from './lib/passwordPolicy.js';
+import { notifyCoach, needsCoachNotice, waitingCount } from './lib/notify.js';
+import { coachClients } from './lib/storage.js';
 
 const inviteFromUrl = () => (new URLSearchParams(window.location.search).get('code') || '').trim().toUpperCase();
 
@@ -137,7 +139,9 @@ export default function App() {
   const [state, setState] = useState(null);
   const [isCoach, setIsCoach] = useState(false);
   const [access, setAccess] = useState(null); // null = en cours de vérification
-  const [tab, setTab] = useState('today');
+  const [tab, setTab] = useState(() => (new URLSearchParams(window.location.search).get('onglet') === 'clients' ? 'coach' : 'today'));
+  const [waiting, setWaiting] = useState(0);
+  const isCoachRef = useRef(false);
   const [view, setView] = useState(null); // 'ready' | { session: day }
   const [syncError, setSyncError] = useState('');
   const userId = session?.user?.id || null;
@@ -163,6 +167,7 @@ export default function App() {
           const ctx = await accessContext();
           setAccess(ctx);
           setIsCoach(Boolean(ctx.is_coach));
+          isCoachRef.current = Boolean(ctx.is_coach);
         } catch {
           setAccess({ has_access: false, error: true });
         }
@@ -177,11 +182,29 @@ export default function App() {
       saveLocal(userId, next);
       if (userId) {
         clearTimeout(saveTimer.current);
-        saveTimer.current = setTimeout(() => saveCloud(next).then(() => setSyncError('')).catch(() => setSyncError('Synchro en attente (base Supabase pas encore prête).')), 800);
+        saveTimer.current = setTimeout(() => saveCloud(next)
+          .then(async () => {
+            setSyncError('');
+            // Programme à valider : on prévient le coach par e-mail (une seule fois par programme).
+            if (!isCoachRef.current && needsCoachNotice(next.program)) {
+              const { data } = await supabase.auth.getSession();
+              notifyCoach(next.program, data.session?.access_token).catch(() => {});
+            }
+          })
+          .catch(() => setSyncError('Synchro en attente (base Supabase pas encore prête).')), 800);
       }
       return next;
     });
   }, [userId]);
+
+  // Pastille « à valider » sur l'onglet Clients (coach seulement), rafraîchie toutes les 2 minutes.
+  useEffect(() => {
+    if (!isCoach) return undefined;
+    const refresh = () => coachClients().then((c) => setWaiting(waitingCount(c))).catch(() => {});
+    refresh();
+    const id = setInterval(refresh, 120000);
+    return () => clearInterval(id);
+  }, [isCoach, tab]);
 
   if (session === undefined || (!bank && !bankError)) return <Screen><div className="m-auto text-mute">Chargement…</div></Screen>;
   if (bankError) return <Screen><div className="m-auto px-6 text-center text-danger">La banque d’exercices n’a pas pu être chargée ({bankError}). Vérifie ta connexion.</div></Screen>;
@@ -244,7 +267,7 @@ export default function App() {
     );
   }
 
-  const tabs = isCoach ? [...TABS, { id: 'coach', label: 'Clients', Icon: Users }] : TABS;
+  const tabs = isCoach ? [...TABS, { id: 'coach', label: 'Clients', Icon: Users, badge: waiting }] : TABS;
   const name = session?.user?.user_metadata?.first_name || session?.user?.user_metadata?.name || '';
 
   return (
@@ -268,10 +291,15 @@ export default function App() {
         </div>
       </main>
       <nav className="fixed bottom-0 inset-x-0 z-30 grid bg-bar border-t border-[#1C2630] pt-2 safe-bottom" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
-        {tabs.map(({ id, label, Icon }) => (
+        {tabs.map(({ id, label, Icon, badge }) => (
           <button key={id} type="button" onClick={() => { setTab(id); window.scrollTo(0, 0); }} aria-current={tab === id ? 'page' : undefined}
-            className={`flex flex-col items-center gap-1 min-h-[44px] text-[11px] ${tab === id ? 'text-lime font-semibold' : 'text-[#8A96A3]'}`}>
-            <Icon size={22} /> {label}
+            aria-label={badge ? `${label} : ${badge} à valider` : undefined}
+            className={`relative flex flex-col items-center gap-1 min-h-[44px] text-[11px] ${tab === id ? 'text-lime font-semibold' : 'text-[#8A96A3]'}`}>
+            <span className="relative">
+              <Icon size={22} />
+              {badge > 0 && <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-[#0B0F14] text-[11px] font-bold leading-[18px] text-center">{badge}</span>}
+            </span>
+            {label}
           </button>
         ))}
       </nav>
